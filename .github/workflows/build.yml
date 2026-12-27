@@ -1,0 +1,134 @@
+name: Build et Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.5.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-dl
+          key: godot-${{ env.GODOT_VERSION }}
+
+      - name: Télécharger Godot et les templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot-dl && cd ~/godot-dl
+          BASE=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          curl -fsSLO $BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          curl -fsSLO $BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+
+      - name: Installer Godot
+        run: |
+          unzip -q ~/godot-dl/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip -d "$RUNNER_TEMP/godot"
+          sudo ln -s "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          T=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p $T
+          unzip -q ~/godot-dl/Godot_v${GODOT_VERSION}-stable_export_templates.tpz -d "$RUNNER_TEMP/tpl"
+          mv "$RUNNER_TEMP"/tpl/templates/* $T/
+
+      - name: Configurer le SDK Android
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.5.tres <<CFG
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          CFG
+
+      - name: Importer et tester
+        run: |
+          godot --headless --import 2>&1 | tee import.log
+          timeout 600 godot --headless --script res://tests/smoke.gd 2>&1 | tee smoke.log
+          ! grep -E "SCRIPT ERROR|SHADER ERROR|Parse Error" import.log smoke.log
+
+      - name: Captures d'écran
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri >/dev/null
+          timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" godot --audio-driver Dummy --rendering-method gl_compatibility --rendering-driver opengl3 --resolution 1280x720 --script res://tests/shots.gd 2>&1 | tee shots.log
+          ! grep -E "SCRIPT ERROR|SHADER ERROR|Parse Error" shots.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: captures
+          path: shots/*.png
+
+      - name: Numéro de build
+        id: num
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST=$(gh release list --limit 1000 --json tagName --jq '[.[].tagName | select(startswith("build-")) | ltrimstr("build-") | tonumber] | max // 0')
+          echo "n=$((LAST + 1))" >> "$GITHUB_OUTPUT"
+
+      - name: Clé de signature (cache)
+        uses: actions/cache@v4
+        with:
+          path: ~/keystore
+          key: android-keystore-v1
+
+      - name: Préparer la signature Android
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p ~/keystore
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            KS="$RUNNER_TEMP/release.keystore"; PASS="$KS_PASS"; ALIAS="$KS_ALIAS"
+          else
+            KS=~/keystore/auto.keystore; PASS=android; ALIAS=riftwing
+            [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass $PASS -keypass $PASS -alias $ALIAS -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RiftWing"
+            echo "::warning::Pas de secret de signature : clé temporaire en cache (voir README)."
+          fi
+          {
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$KS"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$ALIAS"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Exporter Windows et Android
+        run: |
+          N=${{ steps.num.outputs.n }}
+          sed -i "s/^version\/code=.*/version\/code=$N/; s/^version\/name=.*/version\/name=\"$N\"/" export_presets.cfg
+          mkdir -p build
+          godot --headless --export-release "Windows" "build/RiftWing-Build-$N.exe"
+          godot --headless --export-release "Android" "build/RiftWing-Build-$N.apk"
+          test -s "build/RiftWing-Build-$N.exe"
+          test -s "build/RiftWing-Build-$N.apk"
+
+      - name: Publier la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ steps.num.outputs.n }}
+          gh release create "build-$N" build/RiftWing-Build-$N.exe build/RiftWing-Build-$N.apk \
+            --title "Build $N" --target "$GITHUB_SHA" \
+            --notes "PC Windows : RiftWing-Build-$N.exe — Android : RiftWing-Build-$N.apk. Commit $GITHUB_SHA."
