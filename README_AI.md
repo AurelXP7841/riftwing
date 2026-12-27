@@ -17,6 +17,13 @@ RiftWing, Godot **4.5.1**, GDScript, renderer `mobile` identique sur PC et Andro
 ## Repère
 L'avion avance vers **-Z**. x : -35..35 (montagnes à partir de ~37), y : 1.6..34, eau à y=0.
 
+## Interface
+`scripts/ui.gd` : palette, `button()` animé, `title()`, `appear()`. Toute nouvelle interface passe par lui. `scripts/hud.gd` : affichage en jeu.
+
+## Rendu
+Haut est le défaut partout (clé de sauvegarde `gfx`). Reflets : `SubViewport` + caméra miroir (`_update_mirror`), eau sur le calque 2. Avion et décors : surfaces générées par `loft()` (obstacles.gd).
+Piège Godot : pour un Control plein écran créé par code, utiliser `set_anchors_and_offsets_preset` (sinon taille nulle : ça a cassé le tactile de Build 1). `tests/smoke.gd` le vérifie.
+
 ## Recettes
 - Nouvel obstacle : fonction `_nom(o,z,rng)` dans obstacles.gd, ajout au `match` de `build`, à la liste de `tests/smoke.gd`, puis aux `types` d'un niveau. Collisions en coordonnées monde : box `{t,min,max}`, sph `{t,c,r}`, cap `{t,a,b,r}`. Toujours laisser un passage.
 - Nouveau niveau : ajouter un dictionnaire dans levels.gd (le déblocage et le menu suivent). Le menu est en 2 colonnes.

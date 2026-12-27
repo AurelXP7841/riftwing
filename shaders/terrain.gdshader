@@ -18,6 +18,10 @@ void vertex() {
 }
 
 void fragment() {
+	// La caméra miroir est sous l'eau : on masque ce qui est immergé.
+	if (CAMERA_POSITION_WORLD.y < 0.0 && wpos.y < 0.0) {
+		discard;
+	}
 	// Projection triplanaire : pas d'étirement sur les falaises.
 	vec3 w = abs(wnrm);
 	w /= w.x + w.y + w.z;

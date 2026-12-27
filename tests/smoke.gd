@@ -39,6 +39,34 @@ func _run() -> void:
 		check(main.plane.position.z < -150.0, "l'avion n'avance pas, niveau %d" % i)
 		check(main.world.obstacles.size() > 0, "aucun obstacle, niveau %d" % i)
 		await process_frame
+	# Contrôles tactiles : plein écran, boutons visibles, joystick et boost réactifs.
+	root.size = Vector2i(1280, 720)
+	main.start_level(0)
+	main.touch.visible = true
+	await process_frame
+	await process_frame
+	var t = main.touch
+	var screen: Vector2 = t.get_viewport_rect().size
+	check(t.size.is_equal_approx(screen) and screen.x > 600.0, "zone tactile pas plein écran: %s / %s" % [t.size, screen])
+	for c in [t.boost_center(), t.pause_center(), t.stick_home()]:
+		check(Rect2(Vector2.ZERO, screen).has_point(c), "bouton hors écran: %s" % c)
+	var press := InputEventScreenTouch.new()
+	press.index = 0
+	press.pressed = true
+	press.position = t.stick_home()
+	t._input(press)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 0
+	drag.position = t.stick_home() + Vector2(90, -60)
+	t._input(drag)
+	check(t.steer.x > 0.5 and t.steer.y > 0.3, "le joystick ne répond pas: %s" % t.steer)
+	var second := InputEventScreenTouch.new()
+	second.index = 1
+	second.pressed = true
+	second.position = t.boost_center()
+	t._input(second)
+	check(t.boost, "le boost ne répond pas")
+	t.release()
 	main.god_mode = false
 	main.start_level(0)
 	for n in 3:

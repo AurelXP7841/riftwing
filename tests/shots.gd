@@ -16,7 +16,10 @@ func _run() -> void:
 		main.start_level(i)
 		for f in 70:
 			main._play(0.05)
+		main.touch.visible = true
+		main._update_mirror()
 		main.state = main.State.PAUSE
+		main.menu.visible = false
 		await _shot("niveau%d" % (i + 1))
 	quit()
 

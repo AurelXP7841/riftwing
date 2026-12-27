@@ -1,6 +1,8 @@
 shader_type spatial;
 
 uniform int waves = 14;
+uniform bool use_mirror = false;
+uniform sampler2D mirror_tex : source_color, filter_linear, repeat_disable;
 uniform vec3 sky_color : source_color = vec3(0.9, 0.7, 0.55);
 varying vec3 wpos;
 
@@ -40,7 +42,13 @@ void fragment() {
 	float foam = smoothstep(0.55, 0.95, s.x + ripple * 0.12) + smoothstep(34.0, 38.0, abs(wpos.x) + ripple * 2.0 + s.x * 3.0);
 	foam = clamp(foam, 0.0, 1.0);
 	ALBEDO = mix(base * (1.0 - fresnel), vec3(0.85, 0.92, 0.95), foam);
-	EMISSION = sky_color * fresnel * 0.55 * (1.0 - foam);
+	vec3 reflected = sky_color * 0.55;
+	if (use_mirror) {
+		vec2 ruv = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n.xz * 0.045;
+		reflected = texture(mirror_tex, clamp(ruv, vec2(0.001), vec2(0.999))).rgb;
+		ALBEDO *= 0.75;
+	}
+	EMISSION = reflected * clamp(fresnel * 1.4 + (use_mirror ? 0.12 : 0.0), 0.0, 1.0) * (1.0 - foam);
 	ROUGHNESS = mix(0.08, 0.8, foam);
 	SPECULAR = 0.6;
 }

@@ -15,8 +15,14 @@ var _knob := Vector2.ZERO
 const RADIUS := 110.0
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Ancres ET offsets : sinon le Control garde une taille nulle et tout sort de l'écran.
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	resized.connect(queue_redraw)
+	visibility_changed.connect(queue_redraw)
+
+func stick_home() -> Vector2:
+	return Vector2(210.0 + _margin(), size.y - 190.0)
 
 func release() -> void:
 	_stick_id = -1
@@ -74,17 +80,26 @@ func _input(event: InputEvent) -> void:
 		queue_redraw()
 
 func _draw() -> void:
-	var white := Color(1, 1, 1, 0.55)
-	if _stick_id != -1:
-		draw_circle(_origin, RADIUS, Color(1, 1, 1, 0.10))
-		draw_arc(_origin, RADIUS, 0, TAU, 48, white, 3.0, true)
-		draw_circle(_knob, 42.0, white)
-	else:
-		draw_arc(Vector2(190.0 + _margin(), size.y - 170.0), RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.25), 3.0, true)
-	draw_circle(boost_center(), 95.0, Color(1.0, 0.45, 0.1, 0.65 if boost else 0.32))
+	var line := Color(1, 1, 1, 0.85)
+	var active := _stick_id != -1
+	var base := _origin if active else stick_home()
+	var knob := _knob if active else base
+	draw_circle(base, RADIUS + 14.0, Color(0.02, 0.07, 0.13, 0.42))
+	draw_arc(base, RADIUS + 14.0, 0, TAU, 64, line, 4.0, true)
+	for i in 4:
+		var d := Vector2.UP.rotated(i * PI / 2.0)
+		var side := d.orthogonal() * 16.0
+		var tip := base + d * (RADIUS - 6.0)
+		draw_colored_polygon(PackedVector2Array([tip, tip - d * 22.0 + side, tip - d * 22.0 - side]), line)
+	draw_circle(knob, 52.0, Color(0.55, 0.85, 1.0, 0.9 if active else 0.6))
+	draw_arc(knob, 52.0, 0, TAU, 40, Color.WHITE, 4.0, true)
+	var b := boost_center()
+	draw_circle(b, 100.0, Color(1.0, 0.45, 0.08, 0.92 if boost else 0.6))
+	draw_arc(b, 100.0, 0, TAU, 64, Color.WHITE, 5.0, true)
 	var font := ThemeDB.fallback_font
-	draw_string(font, boost_center() + Vector2(-60, 11), "BOOST", HORIZONTAL_ALIGNMENT_CENTER, 120, 32)
+	draw_string(font, b + Vector2(-80, 13), "BOOST", HORIZONTAL_ALIGNMENT_CENTER, 160, 38)
 	var c := pause_center()
-	draw_circle(c, 40.0, Color(0, 0, 0, 0.35))
-	draw_rect(Rect2(c + Vector2(-14, -16), Vector2(9, 32)), Color.WHITE)
-	draw_rect(Rect2(c + Vector2(5, -16), Vector2(9, 32)), Color.WHITE)
+	draw_circle(c, 46.0, Color(0.02, 0.07, 0.13, 0.6))
+	draw_arc(c, 46.0, 0, TAU, 40, line, 3.0, true)
+	draw_rect(Rect2(c + Vector2(-15, -18), Vector2(10, 36)), Color.WHITE)
+	draw_rect(Rect2(c + Vector2(5, -18), Vector2(10, 36)), Color.WHITE)

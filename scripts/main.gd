@@ -6,6 +6,8 @@ const World = preload("res://scripts/world.gd")
 const Jet = preload("res://scripts/plane.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const Touch = preload("res://scripts/touch.gd")
+const UI = preload("res://scripts/ui.gd")
+const Hud = preload("res://scripts/hud.gd")
 const SAVE := "user://riftwing.cfg"
 const QUALITY_NAMES := ["Bas", "Moyen", "Haut"]
 
@@ -23,8 +25,11 @@ var sky_mat := ShaderMaterial.new()
 var post := ColorRect.new()
 var post_mat := ShaderMaterial.new()
 var menu := CenterContainer.new()
-var hud := Label.new()
+var hud := Hud.new()
+var veil := ColorRect.new()
 
+var mirror := SubViewport.new()
+var mirror_cam := Camera3D.new()
 var mobile := false
 var quality := 2
 var unlocked := 0
@@ -40,13 +45,19 @@ var god_mode := false
 
 func _ready() -> void:
 	mobile = OS.has_feature("mobile")
-	quality = 1 if mobile else 2
+	quality = 2
 	_load()
 	_setup_environment()
 	add_child(world)
 	add_child(plane)
 	add_child(camera)
 	add_child(sfx)
+	# Caméra miroir sous l'eau : vrais reflets en qualité Haute. L'eau (calque 2) est exclue.
+	mirror.msaa_3d = Viewport.MSAA_DISABLED
+	add_child(mirror)
+	mirror.add_child(mirror_cam)
+	mirror_cam.cull_mask = 1
+	mirror_cam.far = 900.0
 	camera.far = 1500.0
 	camera.fov = 70.0
 	_setup_ui()
@@ -63,7 +74,7 @@ func _setup_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.9
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.fog_enabled = true
 	env.fog_density = 0.0022
 	env.fog_sky_affect = 0.0
@@ -81,20 +92,31 @@ func _setup_ui() -> void:
 	add_child(post_layer)
 	post_mat.shader = load("res://shaders/post.gdshader")
 	post.material = post_mat
-	post.set_anchors_preset(Control.PRESET_FULL_RECT)
+	post.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	post_layer.add_child(post)
 	var ui := CanvasLayer.new()
 	ui.layer = 2
 	add_child(ui)
-	hud.position = Vector2(60, 24)
-	hud.add_theme_font_size_override("font_size", 28)
-	hud.add_theme_constant_override("outline_size", 8)
-	hud.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
 	ui.add_child(hud)
 	ui.add_child(touch)
 	touch.pause_pressed.connect(pause)
-	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Voile dégradé animé derrière les menus.
+	var shader := Shader.new()
+	shader.code = """shader_type canvas_item;
+void fragment() {
+	float w = sin(UV.x * 5.0 + TIME * 0.7) * 0.5 + sin(UV.y * 7.0 - TIME * 0.5) * 0.5;
+	vec3 c = mix(vec3(0.02, 0.10, 0.24), vec3(0.34, 0.10, 0.34), UV.x + w * 0.2);
+	COLOR = vec4(mix(c, vec3(0.9, 0.35, 0.12), smoothstep(0.55, 1.1, UV.y + w * 0.12)), 0.55);
+}
+"""
+	var veil_mat := ShaderMaterial.new()
+	veil_mat.shader = shader
+	veil.material = veil_mat
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(veil)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.add_child(menu)
 
 # --- Menus -----------------------------------------------------------------
@@ -103,32 +125,22 @@ func _panel(title: String) -> VBoxContainer:
 	for c in menu.get_children():
 		c.queue_free()
 	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.03, 0.07, 0.13, 0.86)
-	style.set_corner_radius_all(20)
-	style.set_content_margin_all(28)
-	panel.add_theme_stylebox_override("panel", style)
+	panel.add_theme_stylebox_override("panel", UI.box(Color(UI.NIGHT, 0.9), 34, Color(UI.CYAN, 0.75), 26.0))
 	menu.add_child(panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 12)
 	panel.add_child(box)
-	var label := Label.new()
-	label.text = title
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 44)
-	box.add_child(label)
+	box.add_child(UI.title(title, 72 if title == "RIFTWING" else 48))
+	UI.appear(panel)
 	menu.visible = true
+	veil.visible = true
+	hud.visible = false
 	touch.visible = false
 	touch.release()
 	return box
 
-func _button(parent: Control, text: String, action: Callable, enabled := true) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.disabled = not enabled
-	b.custom_minimum_size = Vector2(440, 62)
-	b.add_theme_font_size_override("font_size", 26)
-	b.pressed.connect(action)
+func _button(parent: Control, text: String, color: Color, action: Callable, enabled := true, width := 440.0) -> Button:
+	var b := UI.button(text, color, action, enabled, width)
 	parent.add_child(b)
 	if enabled and not mobile and parent.get_viewport().gui_get_focus_owner() == null:
 		b.grab_focus.call_deferred()
@@ -137,48 +149,49 @@ func _button(parent: Control, text: String, action: Callable, enabled := true) -
 func show_main_menu() -> void:
 	state = State.MENU
 	sfx.engine.stop()
-	hud.text = ""
 	var box := _panel("RIFTWING")
-	_button(box, "Jouer", start_level.bind(mini(unlocked, Levels.LIST.size() - 1)))
-	_button(box, "Niveaux", show_levels)
-	_button(box, "Options", show_options)
+	box.add_child(UI.label("Entre les montagnes, au ras de l'eau", 22, Color(0.7, 0.9, 1.0)))
+	_button(box, "JOUER", UI.ORANGE, start_level.bind(mini(unlocked, Levels.LIST.size() - 1)))
+	_button(box, "Niveaux", UI.CYAN, show_levels)
+	_button(box, "Options", UI.VIOLET, show_options)
 	if not mobile:
-		_button(box, "Quitter", get_tree().quit)
-	var info := Label.new()
-	info.text = "Record : %d" % best
-	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(info)
+		_button(box, "Quitter", UI.SLATE, get_tree().quit)
+	box.add_child(UI.label("Record : %d" % best, 26, Color(1.0, 0.82, 0.3)))
 
 func show_levels() -> void:
 	var box := _panel("Niveaux")
 	var grid := GridContainer.new()
 	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 14)
 	box.add_child(grid)
 	for i in Levels.LIST.size():
-		var name: String = Levels.LIST[i].name
-		var b := _button(grid, "%d. %s" % [i + 1, name], start_level.bind(i), i <= unlocked)
-		b.custom_minimum_size = Vector2(340, 62)
-	_button(box, "Retour", show_main_menu)
+		var level_name: String = Levels.LIST[i].name
+		var open := i <= unlocked
+		var text := "%d  %s" % [i + 1, level_name] if open else "%d  Verrouillé" % (i + 1)
+		var b := _button(grid, text, UI.LEVEL_COLORS[i % UI.LEVEL_COLORS.size()], start_level.bind(i), open, 350.0)
+		b.custom_minimum_size.y = 84
+	_button(box, "Retour", UI.SLATE, show_main_menu)
 
 func show_options() -> void:
 	var box := _panel("Options")
-	_button(box, "Graphismes : %s" % QUALITY_NAMES[quality], func() -> void:
+	_button(box, "Graphismes : %s" % QUALITY_NAMES[quality], UI.ORANGE, func() -> void:
 		quality = (quality + 1) % 3
 		_apply_quality()
 		_load_level(level_index)
 		_save()
 		show_options())
-	_button(box, "Sensibilité tactile : %d %%" % roundi(sensitivity * 100.0), func() -> void:
+	_button(box, "Sensibilité tactile : %d %%" % roundi(sensitivity * 100.0), UI.CYAN, func() -> void:
 		sensitivity = 0.75 if sensitivity >= 1.5 else sensitivity + 0.25
 		_apply_controls()
 		_save()
 		show_options())
-	_button(box, "Axe vertical inversé : %s" % ("oui" if invert_y else "non"), func() -> void:
+	_button(box, "Axe vertical inversé : %s" % ("oui" if invert_y else "non"), UI.VIOLET, func() -> void:
 		invert_y = not invert_y
 		_apply_controls()
 		_save()
 		show_options())
-	_button(box, "Retour", show_main_menu)
+	_button(box, "Retour", UI.SLATE, show_main_menu)
 
 func pause() -> void:
 	if state != State.PLAY:
@@ -186,13 +199,16 @@ func pause() -> void:
 	state = State.PAUSE
 	sfx.engine.stop()
 	var box := _panel("Pause")
-	_button(box, "Reprendre", resume)
-	_button(box, "Recommencer", start_level.bind(level_index))
-	_button(box, "Menu", show_main_menu)
+	_button(box, "Reprendre", UI.GREEN, resume)
+	_button(box, "Recommencer", UI.ORANGE, start_level.bind(level_index))
+	_button(box, "Menu", UI.SLATE, show_main_menu)
 
 func resume() -> void:
 	state = State.PLAY
 	menu.visible = false
+	veil.visible = false
+	hud.visible = true
+	UI.appear(hud)
 	touch.visible = mobile
 	sfx.engine.play()
 
@@ -205,14 +221,18 @@ func _end(won: bool) -> void:
 		unlocked = maxi(unlocked, mini(level_index + 1, Levels.LIST.size() - 1))
 	_save()
 	var box := _panel("Niveau réussi !" if won else "Crash !")
-	var info := Label.new()
-	info.text = "Score : %d   Record : %d" % [points, best]
-	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(info)
+	var total := UI.label("0", 64, Color(1.0, 0.82, 0.3))
+	box.add_child(total)
+	# Score qui monte.
+	var count := func(v: float) -> void:
+		if is_instance_valid(total):
+			total.text = str(int(v))
+	create_tween().tween_method(count, 0.0, float(points), 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	box.add_child(UI.label("Record : %d" % best, 26))
 	if won and level_index + 1 < Levels.LIST.size():
-		_button(box, "Niveau suivant", start_level.bind(level_index + 1))
-	_button(box, "Recommencer", start_level.bind(level_index))
-	_button(box, "Menu", show_main_menu)
+		_button(box, "Niveau suivant", UI.GREEN, start_level.bind(level_index + 1))
+	_button(box, "Recommencer", UI.ORANGE, start_level.bind(level_index))
+	_button(box, "Menu", UI.SLATE, show_main_menu)
 
 # --- Jeu -------------------------------------------------------------------
 
@@ -251,8 +271,11 @@ func _apply_quality() -> void:
 	vp.scaling_3d_scale = [0.7, 0.9, 1.0][quality]
 	sun.shadow_enabled = quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if quality == 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	env.glow_enabled = quality == 2
-	env.glow_intensity = 0.6
+	env.glow_enabled = quality > 0
+	env.glow_intensity = 0.8
+	env.glow_bloom = 0.04
+	env.sky.radiance_size = Sky.RADIANCE_SIZE_256 if quality == 2 else Sky.RADIANCE_SIZE_128
+	mirror.render_target_update_mode = SubViewport.UPDATE_ALWAYS if quality == 2 else SubViewport.UPDATE_DISABLED
 	post.visible = quality > 0
 	post_mat.set_shader_parameter("strength", 1.0 if quality == 2 else 0.5)
 
@@ -282,7 +305,24 @@ func _place_camera(weight: float) -> void:
 	camera.position.z = target.z
 	camera.look_at(Vector3(p.x * 0.9, p.y * 0.9 + 1.0, p.z - 14.0))
 
+func _update_mirror() -> void:
+	if quality < 2:
+		return
+	var size := Vector2i(get_viewport().get_visible_rect().size * 0.6)
+	if mirror.size != size:
+		mirror.size = size
+	var t := camera.global_transform
+	var forward := -t.basis.z
+	var pos := Vector3(t.origin.x, -t.origin.y, t.origin.z)
+	mirror_cam.look_at_from_position(pos, pos + Vector3(forward.x, -forward.y, forward.z), Vector3.UP)
+	mirror_cam.fov = camera.fov
+	mirror_cam.h_offset = camera.h_offset
+	mirror_cam.v_offset = -camera.v_offset
+	mirror_cam.make_current()
+	world.water_mat.set_shader_parameter("mirror_tex", mirror.get_texture())
+
 func _process(delta: float) -> void:
+	_update_mirror()
 	delta = minf(delta, 0.05)
 	if state == State.PLAY:
 		_play(delta)
@@ -327,12 +367,12 @@ func _play(delta: float) -> void:
 	post_mat.set_shader_parameter("rush", 1.0 if boost else 0.0)
 	sfx.engine.pitch_scale = 1.5 if boost else 1.0
 	var length: float = level.length
-	var progress := "%d m" % int(-plane.position.z)
-	if length > 0.0:
-		progress = "%d %%" % int(clampf(-plane.position.z / length, 0.0, 1.0) * 100.0)
-		if -plane.position.z >= length:
-			_end(true)
-	hud.text = "%s   %s\nBoucliers %d   Score %d" % [level.name, progress, shields, score()]
+	var distance := -plane.position.z
+	var ratio := clampf(distance / length, 0.0, 1.0) if length > 0.0 else -1.0
+	var text := "%d %%" % int(ratio * 100.0) if length > 0.0 else "%d m" % int(distance)
+	hud.refresh(level.name, ratio, text, shields, score())
+	if length > 0.0 and distance >= length:
+		_end(true)
 
 func _damage() -> void:
 	shields -= 1
@@ -374,7 +414,7 @@ func _load() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE) != OK:
 		return
-	quality = clampi(cfg.get_value("s", "quality", quality), 0, 2)
+	quality = clampi(cfg.get_value("s", "gfx", quality), 0, 2)
 	unlocked = cfg.get_value("s", "unlocked", 0)
 	best = cfg.get_value("s", "best", 0)
 	sensitivity = cfg.get_value("s", "sensitivity", 1.0)
@@ -382,7 +422,7 @@ func _load() -> void:
 
 func _save() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("s", "quality", quality)
+	cfg.set_value("s", "gfx", quality)
 	cfg.set_value("s", "unlocked", unlocked)
 	cfg.set_value("s", "best", best)
 	cfg.set_value("s", "sensitivity", sensitivity)

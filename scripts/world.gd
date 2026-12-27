@@ -9,7 +9,7 @@ const HALF_W := 190.0
 const Q := [
 	{"cell": 8.0, "ahead": 5, "trees": 40, "water": 90, "waves": 6, "clouds": 0},
 	{"cell": 5.5, "ahead": 6, "trees": 110, "water": 160, "waves": 14, "clouds": 8},
-	{"cell": 3.8, "ahead": 8, "trees": 240, "water": 256, "waves": 28, "clouds": 16},
+	{"cell": 3.2, "ahead": 8, "trees": 420, "water": 320, "waves": 36, "clouds": 16},
 ]
 
 var obstacles_lib := Obstacles.new()
@@ -49,6 +49,7 @@ func setup(level_data: Dictionary, q: int, seed_value: int) -> void:
 	terrain_mat.shader = load("res://shaders/terrain.gdshader")
 	water_mat.shader = load("res://shaders/water.gdshader")
 	water_mat.set_shader_parameter("waves", Q[q].waves)
+	water_mat.set_shader_parameter("use_mirror", q == 2)
 	water_mat.set_shader_parameter("sky_color", level.horizon)
 	cloud_mat.shader = load("res://shaders/cloud.gdshader")
 	cloud_mat.set_shader_parameter("tint", level.horizon.lerp(Color.WHITE, 0.6))
@@ -59,6 +60,7 @@ func setup(level_data: Dictionary, q: int, seed_value: int) -> void:
 	water = MeshInstance3D.new()
 	water.mesh = plane
 	water.material_override = water_mat
+	water.layers = 2
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
 	for i in Q[q].clouds:
@@ -140,14 +142,14 @@ func _forest(root: Node3D, z0: float) -> void:
 		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = obstacles_lib.cyl_mesh(0.0, 1.7, 6.0)
+	mm.mesh = obstacles_lib.pine_mesh()
 	mm.instance_count = spots.size()
 	for i in spots.size():
 		var s := rng.randf_range(0.6, 1.4)
-		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(s, s, s)), spots[i] + Vector3(0, 2.8 * s, 0)))
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(s, s, s)), spots[i] + Vector3(0, -0.3, 0)))
 	var inst := MultiMeshInstance3D.new()
 	inst.multimesh = mm
-	inst.material_override = obstacles_lib.mat(Color(0.07, 0.22, 0.13), 1.0)
+	inst.material_override = obstacles_lib.foliage()
 	root.add_child(inst)
 
 func _spawn(z: float) -> void:
