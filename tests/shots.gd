@@ -10,16 +10,14 @@ func _run() -> void:
 	root.add_child(main)
 	await _shot("menu")
 	main.god_mode = true
-	for i in [0, 2, 4]:
+	for i in [0, 44, 89]:
 		main.quality = 2
 		main._apply_quality()
 		main.start_level(i)
 		for f in 70:
 			main._play(0.05)
 		main.touch.visible = true
-		main._update_mirror()
 		main.state = main.State.PAUSE
-		main.menu.visible = false
 		await _shot("niveau%d" % (i + 1))
 	quit()
 

@@ -1,14 +1,15 @@
 # README_AI : contexte complet pour continuer le développement
 
 ## Projet
-RiftWing, Godot **4.5.1**, GDScript, renderer `mobile` identique sur PC et Android. Textes du jeu en français. Aucun asset externe : meshes, textures (shaders) et sons sont générés par code. Demande d'origine : avion au-dessus de l'eau entre deux montagnes, obstacles, niveaux, 3 qualités graphiques, APK identique au PC avec contrôles tactiles, Releases "Build N".
+RiftWing, Godot **4.5.1**, GDScript, renderer `mobile` identique sur PC et Android. Textes du jeu en français. Modèles et sons générés par code ; textures et ciels CC0 de Poly Haven téléchargés par `tools/fetch_assets.sh` dans `assets/` (non versionné, le jeu reste fonctionnel sans). Demande d'origine : avion au-dessus de l'eau entre deux montagnes, obstacles, niveaux, 3 qualités graphiques, APK identique au PC avec contrôles tactiles, Releases "Build N".
 
 ## Carte
 - `scenes/main.tscn` : un seul Node3D avec `scripts/main.gd`. Tout le reste est créé par code.
 - `scripts/main.gd` : états `MENU PLAY PAUSE OVER WIN`, environnement/soleil, menus, HUD, boucle `_play(delta)` (sous-pas de collision), dégâts (3 boucliers), score, sauvegarde `user://riftwing.cfg`, `_apply_quality()`.
 - `scripts/world.gd` : `setup(level, quality, seed)`, `height(x,z)` (terrain), morceaux de 120 m, forêts MultiMesh, eau qui suit l'avion, apparition des obstacles et anneaux, `collides(p,r)`. Table `Q` = réglages par qualité (cell, ahead, trees, water, waves, clouds).
 - `scripts/obstacles.gd` : `build(type,z,rng)`, `animate`, `hits`. Types : bridge, cables, trees, rocks, arch, turbine, balloons.
-- `scripts/levels.gd` : liste des niveaux (name, length [0 = infini], speed, gap, types, sun, sky_top, horizon).
+- `scripts/levels.gd` : `get_level(i)` génère 100 niveaux (10 mondes, épreuve tous les 10) + infini (100).
+- `scripts/menus.gd` : tous les écrans (principal, niveaux par monde, hangar, options, pause, fin).
 - `scripts/plane.gd` : modèle, `fly()`, `hit_points()` (fuselage, nez, bouts d'aile).
 - `scripts/touch.gd` : joystick flottant, BOOST, pause, safe area. Gestion par index de doigt (ne pas remplacer par des Button : le 2e doigt n'émule pas la souris).
 - `scripts/sfx.gd` : sons synthétisés.
@@ -20,13 +21,16 @@ L'avion avance vers **-Z**. x : -35..35 (montagnes à partir de ~37), y : 1.6..3
 ## Interface
 `scripts/ui.gd` : palette, `button()` animé, `title()`, `appear()`. Toute nouvelle interface passe par lui. `scripts/hud.gd` : affichage en jeu.
 
+## Boucle addictive
+Anneaux et frôlements (`near_misses`) montent le combo (multiplicateur jusqu'à x8) et rechargent le boost. Étoiles : finir, sans choc, 60 % des anneaux. Pièces → peintures (`Jet.SKINS`). 4 qualités, Extrême par défaut (clé `gfx2`).
+
 ## Rendu
 Haut est le défaut partout (clé de sauvegarde `gfx`). Reflets : `SubViewport` + caméra miroir (`_update_mirror`), eau sur le calque 2. Avion et décors : surfaces générées par `loft()` (obstacles.gd).
 Piège Godot : pour un Control plein écran créé par code, utiliser `set_anchors_and_offsets_preset` (sinon taille nulle : ça a cassé le tactile de Build 1). `tests/smoke.gd` le vérifie.
 
 ## Recettes
 - Nouvel obstacle : fonction `_nom(o,z,rng)` dans obstacles.gd, ajout au `match` de `build`, à la liste de `tests/smoke.gd`, puis aux `types` d'un niveau. Collisions en coordonnées monde : box `{t,min,max}`, sph `{t,c,r}`, cap `{t,a,b,r}`. Toujours laisser un passage.
-- Nouveau niveau : ajouter un dictionnaire dans levels.gd (le déblocage et le menu suivent). Le menu est en 2 colonnes.
+- Niveaux : régler les formules de `get_level` ou la table `WORLDS`.
 - Qualité : modifier `Q` (world.gd) et `_apply_quality()` (main.gd).
 
 ## Pièges GDScript

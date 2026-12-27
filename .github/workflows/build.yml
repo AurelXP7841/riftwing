@@ -42,6 +42,17 @@ jobs:
           curl -fsSLO $BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
           curl -fsSLO $BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
 
+      - name: Cache des assets
+        id: assets-cache
+        uses: actions/cache@v4
+        with:
+          path: assets
+          key: assets-${{ hashFiles('tools/fetch_assets.sh') }}
+
+      - name: Télécharger les textures et ciels (Poly Haven, CC0)
+        if: steps.assets-cache.outputs.cache-hit != 'true'
+        run: bash tools/fetch_assets.sh
+
       - name: Installer Godot
         run: |
           unzip -q ~/godot-dl/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip -d "$RUNNER_TEMP/godot"

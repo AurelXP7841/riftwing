@@ -11,7 +11,16 @@ float vnoise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 
+uniform bool use_pano = false;
+uniform sampler2D pano : source_color, filter_linear_mipmap, repeat_enable;
+uniform float rotation_u = 0.0;
+uniform vec3 tint : source_color = vec3(1.0);
+
 void sky() {
+	if (use_pano) {
+		vec3 photo = texture(pano, vec2(fract(SKY_COORDS.x + rotation_u), SKY_COORDS.y)).rgb * tint;
+		COLOR = mix(horizon, photo, smoothstep(-0.02, 0.07, EYEDIR.y));
+	} else {
 	float h = clamp(EYEDIR.y, 0.0, 1.0);
 	vec3 col = mix(horizon, sky_top, pow(h, 0.45));
 	float glow = max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0);
@@ -23,4 +32,5 @@ void sky() {
 		col = mix(col, mix(horizon, vec3(1.0), 0.55) + LIGHT0_COLOR * pow(glow, 4.0) * 0.4, c * 0.8);
 	}
 	COLOR = col;
+	}
 }

@@ -5,12 +5,14 @@ const Obstacles = preload("res://scripts/obstacles.gd")
 const CHUNK := 120.0
 const HALF_W := 190.0
 
-# Réglages par qualité : 0 Bas, 1 Moyen, 2 Haut
+# Réglages par qualité : 0 Bas, 1 Moyen, 2 Haut, 3 Extrême
 const Q := [
 	{"cell": 8.0, "ahead": 5, "trees": 40, "water": 90, "waves": 6, "clouds": 0},
-	{"cell": 5.5, "ahead": 6, "trees": 110, "water": 160, "waves": 14, "clouds": 8},
-	{"cell": 3.2, "ahead": 8, "trees": 420, "water": 320, "waves": 36, "clouds": 16},
+	{"cell": 5.5, "ahead": 6, "trees": 120, "water": 160, "waves": 14, "clouds": 8},
+	{"cell": 3.6, "ahead": 8, "trees": 380, "water": 280, "waves": 30, "clouds": 16},
+	{"cell": 2.6, "ahead": 9, "trees": 800, "water": 384, "waves": 48, "clouds": 34},
 ]
+const TEXTURES := ["rock_diff", "rock_nor", "grass_diff", "grass_nor", "snow_diff", "sand_diff"]
 
 var obstacles_lib := Obstacles.new()
 var quality := 1
@@ -27,6 +29,8 @@ var cloud_mat := ShaderMaterial.new()
 var water: MeshInstance3D
 var clouds: Array = []
 var next_spawn := 0.0
+var rings_total := 0
+var job := {}
 var time := 0.0
 
 func setup(level_data: Dictionary, q: int, seed_value: int) -> void:
@@ -38,6 +42,8 @@ func setup(level_data: Dictionary, q: int, seed_value: int) -> void:
 	obstacles.clear()
 	rings.clear()
 	clouds.clear()
+	rings_total = 0
+	job = {}
 	rng.seed = seed_value
 	noise.seed = seed_value
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -49,10 +55,18 @@ func setup(level_data: Dictionary, q: int, seed_value: int) -> void:
 	terrain_mat.shader = load("res://shaders/terrain.gdshader")
 	water_mat.shader = load("res://shaders/water.gdshader")
 	water_mat.set_shader_parameter("waves", Q[q].waves)
-	water_mat.set_shader_parameter("use_mirror", q == 2)
-	water_mat.set_shader_parameter("sky_color", level.horizon)
+	water_mat.set_shader_parameter("use_mirror", q >= 2)
+	water_mat.set_shader_parameter("sky_color", level.fog)
+	var textured := true
+	for t in TEXTURES:
+		var path := "res://assets/%s.jpg" % t
+		if ResourceLoader.exists(path):
+			terrain_mat.set_shader_parameter(t, load(path))
+		else:
+			textured = false
+	terrain_mat.set_shader_parameter("textured", textured and q > 0)
 	cloud_mat.shader = load("res://shaders/cloud.gdshader")
-	cloud_mat.set_shader_parameter("tint", level.horizon.lerp(Color.WHITE, 0.6))
+	cloud_mat.set_shader_parameter("tint", level.fog.lerp(Color.WHITE, 0.6))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(HALF_W * 2.0, 1100.0)
 	plane.subdivide_width = int(Q[q].water * 0.6)
@@ -86,19 +100,42 @@ func height(x: float, z: float) -> float:
 	var ridge := noise.get_noise_2d(wx, wz) * 0.5 + 0.5
 	return -4.0 + rise * (18.0 + ridge * 68.0) + smoothstep(0.0, 8.0, d) * 3.0
 
-func _build_chunk(index: int) -> Node3D:
+# Un morceau se calcule en plusieurs images (quelques rangées à la fois) pour éviter les saccades.
+func _start_chunk(index: int) -> Dictionary:
 	var cell: float = Q[quality].cell
 	var nz := int(ceil(CHUNK / cell))
 	var nx := int(ceil(HALF_W * 2.0 / cell))
-	var dz := CHUNK / nz
-	var dx := HALF_W * 2.0 / nx
-	var z0 := -(index + 1) * CHUNK
-	var w := nx + 3
 	var hs := PackedFloat32Array()
-	hs.resize(w * (nz + 3))
-	for j in nz + 3:
+	hs.resize((nx + 3) * (nz + 3))
+	return {"index": index, "nx": nx, "nz": nz, "dx": HALF_W * 2.0 / nx, "dz": CHUNK / nz, "row": 0, "hs": hs}
+
+func _step_chunk(rows: int) -> void:
+	var w: int = job.nx + 3
+	var dx: float = job.dx
+	var dz: float = job.dz
+	var index: int = job.index
+	var z0 := -(index + 1) * CHUNK
+	var hs: PackedFloat32Array = job.hs
+	var row: int = job.row
+	var last := mini(row + rows, job.nz + 3)
+	for j in range(row, last):
 		for i in w:
 			hs[j * w + i] = height(-HALF_W + (i - 1) * dx, z0 + (j - 1) * dz)
+	job.hs = hs
+	job.row = last
+	if last >= job.nz + 3:
+		chunks[index] = _finish_chunk()
+		job = {}
+
+func _finish_chunk() -> Node3D:
+	var nx: int = job.nx
+	var nz: int = job.nz
+	var dx: float = job.dx
+	var dz: float = job.dz
+	var hs: PackedFloat32Array = job.hs
+	var index: int = job.index
+	var z0 := -(index + 1) * CHUNK
+	var w := nx + 3
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var idx := PackedInt32Array()
@@ -129,12 +166,14 @@ func _build_chunk(index: int) -> Node3D:
 	return root
 
 func _forest(root: Node3D, z0: float) -> void:
+	var forest_rng := RandomNumberGenerator.new()
+	forest_rng.seed = noise.seed + int(z0)
 	var spots: Array = []
 	for i in int(Q[quality].trees) * 3:
 		if spots.size() >= int(Q[quality].trees):
 			break
-		var x := rng.randf_range(34.0, 110.0) * (1.0 if rng.randf() < 0.5 else -1.0)
-		var z := z0 + rng.randf() * CHUNK
+		var x := forest_rng.randf_range(34.0, 110.0) * (1.0 if forest_rng.randf() < 0.5 else -1.0)
+		var z := z0 + forest_rng.randf() * CHUNK
 		var h := height(x, z)
 		if h > 0.8 and h < 30.0:
 			spots.append(Vector3(x, h, z))
@@ -145,7 +184,7 @@ func _forest(root: Node3D, z0: float) -> void:
 	mm.mesh = obstacles_lib.pine_mesh()
 	mm.instance_count = spots.size()
 	for i in spots.size():
-		var s := rng.randf_range(0.6, 1.4)
+		var s := forest_rng.randf_range(0.6, 1.4)
 		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(s, s, s)), spots[i] + Vector3(0, -0.3, 0)))
 	var inst := MultiMeshInstance3D.new()
 	inst.multimesh = mm
@@ -174,16 +213,26 @@ func _spawn(z: float) -> void:
 		ring.position = Vector3(rng.randf_range(-20, 20), rng.randf_range(5, 22), z + float(level.gap) * 0.5)
 		add_child(ring)
 		rings.append(ring)
+		rings_total += 1
 
 # Retourne le nombre d'obstacles dépassés pendant cette frame.
 func update_world(pz: float, delta: float, instant := false) -> int:
 	time += delta
 	var current := int(floor(-pz / CHUNK))
-	var built := false
-	for i in range(current - 1, current + int(Q[quality].ahead)):
-		if not chunks.has(i) and (instant or not built):
-			chunks[i] = _build_chunk(i)
-			built = true
+	var wanted := range(current - 1, current + int(Q[quality].ahead))
+	if instant:
+		for i in wanted:
+			if not chunks.has(i):
+				job = _start_chunk(i)
+				_step_chunk(100000)
+	else:
+		if job.is_empty():
+			for i in wanted:
+				if not chunks.has(i):
+					job = _start_chunk(i)
+					break
+		if not job.is_empty():
+			_step_chunk(4)
 	for i in chunks.keys():
 		if i < current - 1:
 			chunks[i].queue_free()
@@ -220,6 +269,15 @@ func collides(p: Vector3, r: float) -> bool:
 		if absf(o.z - p.z) < 14.0 and obstacles_lib.hits(o, p, r):
 			return true
 	return false
+
+# Nombre d'obstacles frôlés pour la première fois (prise de risque récompensée).
+func near_misses(p: Vector3) -> int:
+	var count := 0
+	for o in obstacles:
+		if not o.has("near") and absf(o.z - p.z) < 6.0 and obstacles_lib.hits(o, p, 3.4):
+			o["near"] = true
+			count += 1
+	return count
 
 func collect_rings(prev: Vector3, p: Vector3) -> int:
 	var got := 0

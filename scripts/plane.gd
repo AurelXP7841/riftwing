@@ -3,7 +3,17 @@ extends Node3D
 
 const Geo = preload("res://scripts/obstacles.gd")
 
+const SKINS := [
+	{"name": "Faucon", "price": 0, "body": Color(0.62, 0.66, 0.72), "accent": Color(0.92, 0.24, 0.04)},
+	{"name": "Lagon", "price": 150, "body": Color(0.85, 0.90, 0.95), "accent": Color(0.02, 0.55, 0.75)},
+	{"name": "Ombre", "price": 400, "body": Color(0.06, 0.07, 0.09), "accent": Color(0.55, 0.15, 0.85)},
+	{"name": "Sakura", "price": 800, "body": Color(0.95, 0.78, 0.84), "accent": Color(0.90, 0.12, 0.42)},
+	{"name": "Légende d'or", "price": 2000, "body": Color(1.0, 0.72, 0.25), "accent": Color(0.55, 0.05, 0.05)},
+]
+
 var vel := Vector2.ZERO
+var paints := {}
+var trails: Array = []
 var model := Node3D.new()
 var flames: Array = []
 
@@ -13,6 +23,7 @@ func _ready() -> void:
 	var dark := _paint(Color(0.07, 0.08, 0.11), 0.35, 0.7)
 	var accent := _paint(Color(0.92, 0.24, 0.04), 0.18, 0.55)
 	var glass := _paint(Color(0.95, 0.62, 0.18), 0.02, 1.0)
+	paints = {"body": body, "accent": accent}
 	# Fuselage : sections elliptiques [z, demi-largeur, demi-hauteur, y].
 	_fuselage([[-3.3, 0.01, 0.01, 0.0], [-2.9, 0.13, 0.11, 0.0], [-2.2, 0.28, 0.25, 0.01], [-1.4, 0.40, 0.36, 0.03],
 		[-0.4, 0.62, 0.42, 0.02], [0.6, 0.78, 0.40, 0.0], [1.5, 0.74, 0.34, 0.0], [2.2, 0.60, 0.28, 0.0]], body)
@@ -35,6 +46,47 @@ func _ready() -> void:
 		var flame := _cyl(0.0, 0.22, 1.5, Vector3(0.36 * s, 0, 3.4), _glow(Color(1.0, 0.45, 0.12), 4.0))
 		flame.rotation.x = PI / 2.0
 		flames.append(flame)
+		trails.append(_trail(Vector3(2.78 * s, -0.04, 1.6), Color(1, 1, 1, 0.45), 0.09))
+		trails.append(_trail(Vector3(0.36 * s, 0, 3.2), Color(1.0, 0.5, 0.15, 0.7), 0.16))
+
+# Traînées : particules laissées dans le monde.
+func _trail(pos: Vector3, color: Color, radius: float) -> CPUParticles3D:
+	var particles := CPUParticles3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	mesh.material = m
+	particles.mesh = mesh
+	particles.position = pos
+	particles.local_coords = false
+	particles.amount = 60
+	particles.lifetime = 0.5
+	particles.spread = 3.0
+	particles.gravity = Vector3.ZERO
+	particles.initial_velocity_min = 0.0
+	particles.initial_velocity_max = 0.5
+	var fade := Gradient.new()
+	fade.set_color(0, color)
+	fade.set_color(1, Color(color, 0.0))
+	particles.color_ramp = fade
+	model.add_child(particles)
+	return particles
+
+func set_skin(i: int) -> void:
+	var skin: Dictionary = SKINS[clampi(i, 0, SKINS.size() - 1)]
+	paints.body.albedo_color = skin.body
+	paints.accent.albedo_color = skin.accent
+
+func set_effects(quality: int) -> void:
+	for t in trails:
+		t.emitting = quality >= 2
+		t.visible = quality >= 2
 
 func _paint(c: Color, rough: float, metal: float) -> StandardMaterial3D:
 	var m := _mat(c, rough, metal)
@@ -104,6 +156,9 @@ func _cyl(top: float, bottom: float, h: float, pos: Vector3, m: Material) -> Mes
 	return mi
 
 func reset() -> void:
+	for t in trails:
+		if t.emitting:
+			t.restart()
 	position = Vector3(0, 12, 0)
 	vel = Vector2.ZERO
 	model.rotation = Vector3.ZERO

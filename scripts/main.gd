@@ -1,5 +1,5 @@
 extends Node3D
-# Point d'entrée : environnement, état du jeu, menus, HUD, sauvegarde.
+# Point d'entrée : rendu, état du jeu, boucle de jeu. Les écrans sont dans menus.gd.
 
 const Levels = preload("res://scripts/levels.gd")
 const World = preload("res://scripts/world.gd")
@@ -8,8 +8,9 @@ const Sfx = preload("res://scripts/sfx.gd")
 const Touch = preload("res://scripts/touch.gd")
 const UI = preload("res://scripts/ui.gd")
 const Hud = preload("res://scripts/hud.gd")
+const Menus = preload("res://scripts/menus.gd")
 const SAVE := "user://riftwing.cfg"
-const QUALITY_NAMES := ["Bas", "Moyen", "Haut"]
+const QUALITY_NAMES := ["Bas", "Moyen", "Haut", "EXTRÊME"]
 
 enum State { MENU, PLAY, PAUSE, OVER, WIN }
 
@@ -18,72 +19,85 @@ var world := World.new()
 var plane := Jet.new()
 var sfx := Sfx.new()
 var touch := Touch.new()
+var hud := Hud.new()
+var menus := Menus.new()
 var camera := Camera3D.new()
 var sun := DirectionalLight3D.new()
 var env := Environment.new()
 var sky_mat := ShaderMaterial.new()
 var post := ColorRect.new()
 var post_mat := ShaderMaterial.new()
-var menu := CenterContainer.new()
-var hud := Hud.new()
-var veil := ColorRect.new()
-
 var mirror := SubViewport.new()
 var mirror_cam := Camera3D.new()
+var popups := Control.new()
+var sun_cache := {}
+
+# Sauvegarde
 var mobile := false
-var quality := 2
+var quality := 3
 var unlocked := 0
 var best := 0
+var coins := 0
+var stars := {}
+var skin := 0
+var owned := [0]
 var sensitivity := 1.0
 var invert_y := false
+
+# Partie en cours
 var level_index := 0
+var level := {}
 var shields := 3
 var bonus := 0
+var combo := 0
+var combo_time := 0.0
+var best_combo := 0
+var energy := 1.0
+var rings_got := 0
+var earned_stars := 0
+var earned_coins := 0
 var invulnerable := 0.0
 var shake := 0.0
+var flash := 0.0
+var menu_time := 0.0
 var god_mode := false
 
 func _ready() -> void:
 	mobile = OS.has_feature("mobile")
-	quality = 2
 	_load()
 	_setup_environment()
 	add_child(world)
 	add_child(plane)
 	add_child(camera)
 	add_child(sfx)
-	# Caméra miroir sous l'eau : vrais reflets en qualité Haute. L'eau (calque 2) est exclue.
-	mirror.msaa_3d = Viewport.MSAA_DISABLED
+	camera.far = 1500.0
+	camera.fov = 70.0
+	# Caméra miroir sous l'eau : vrais reflets. L'eau (calque 2) est exclue.
 	add_child(mirror)
 	mirror.add_child(mirror_cam)
 	mirror_cam.cull_mask = 1
 	mirror_cam.far = 900.0
-	camera.far = 1500.0
-	camera.fov = 70.0
 	_setup_ui()
 	_apply_quality()
-	_load_level(0)
-	show_main_menu()
+	plane.set_skin(skin)
+	_load_level(mini(unlocked, Levels.COUNT - 1))
+	menus.show_main()
 
 func _setup_environment() -> void:
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.fog_enabled = true
-	env.fog_density = 0.0022
 	env.fog_sky_affect = 0.0
 	env.fog_sun_scatter = 0.35
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	sun.light_energy = 1.5
-	sun.directional_shadow_max_distance = 220.0
+	sun.directional_shadow_max_distance = 240.0
 	add_child(sun)
 
 func _setup_ui() -> void:
@@ -101,150 +115,73 @@ func _setup_ui() -> void:
 	ui.add_child(hud)
 	ui.add_child(touch)
 	touch.pause_pressed.connect(pause)
-	# Voile dégradé animé derrière les menus.
-	var shader := Shader.new()
-	shader.code = """shader_type canvas_item;
-void fragment() {
-	float w = sin(UV.x * 5.0 + TIME * 0.7) * 0.5 + sin(UV.y * 7.0 - TIME * 0.5) * 0.5;
-	vec3 c = mix(vec3(0.02, 0.10, 0.24), vec3(0.34, 0.10, 0.34), UV.x + w * 0.2);
-	COLOR = vec4(mix(c, vec3(0.9, 0.35, 0.12), smoothstep(0.55, 1.1, UV.y + w * 0.12)), 0.55);
-}
-"""
-	var veil_mat := ShaderMaterial.new()
-	veil_mat.shader = shader
-	veil.material = veil_mat
-	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.add_child(veil)
-	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ui.add_child(menu)
+	popups.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(popups)
+	popups.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menus.game = self
+	ui.add_child(menus)
 
-# --- Menus -----------------------------------------------------------------
+# --- Ciel et soleil --------------------------------------------------------
 
-func _panel(title: String) -> VBoxContainer:
-	for c in menu.get_children():
-		c.queue_free()
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.box(Color(UI.NIGHT, 0.9), 34, Color(UI.CYAN, 0.75), 26.0))
-	menu.add_child(panel)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
-	panel.add_child(box)
-	box.add_child(UI.title(title, 72 if title == "RIFTWING" else 48))
-	UI.appear(panel)
-	menu.visible = true
-	veil.visible = true
-	hud.visible = false
-	touch.visible = false
-	touch.release()
-	return box
+# Position du soleil dans un ciel photo : le pixel le plus lumineux.
+func _find_sun(name: String, tex: Texture2D) -> Vector2:
+	if not sun_cache.has(name):
+		var found := Vector2(0.5, 0.35)
+		var img := tex.get_image()
+		if img != null and not img.is_empty():
+			if img.is_compressed():
+				img.decompress()
+			img.clear_mipmaps()
+			img.resize(256, 128, Image.INTERPOLATE_BILINEAR)
+			var brightest := 0.0
+			for y in 64:
+				for x in 256:
+					var l := img.get_pixel(x, y).get_luminance()
+					if l > brightest:
+						brightest = l
+						found = Vector2((x + 0.5) / 256.0, (y + 0.5) / 128.0)
+		sun_cache[name] = found
+	return sun_cache[name]
 
-func _button(parent: Control, text: String, color: Color, action: Callable, enabled := true, width := 440.0) -> Button:
-	var b := UI.button(text, color, action, enabled, width)
-	parent.add_child(b)
-	if enabled and not mobile and parent.get_viewport().gui_get_focus_owner() == null:
-		b.grab_focus.call_deferred()
-	return b
+func _apply_sky() -> void:
+	var info: Dictionary = Levels.WORLDS[level.world]
+	var sky_name: String = info.sky
+	var tint: Color = info.tint
+	var fog: Color = level.fog
+	var path := "res://assets/sky_%s.hdr" % sky_name
+	var direction := Vector3(0.45, 0.3, -0.84).normalized()
+	var photo := quality > 0 and ResourceLoader.exists(path)
+	sky_mat.set_shader_parameter("use_pano", photo)
+	sky_mat.set_shader_parameter("horizon", fog)
+	sky_mat.set_shader_parameter("sky_top", fog.darkened(0.55))
+	sky_mat.set_shader_parameter("tint", tint)
+	if photo:
+		var tex: Texture2D = load(path)
+		var at := _find_sun(sky_name, tex)
+		# On tourne le ciel pour placer le soleil devant, légèrement à droite.
+		var azimuth := 0.6
+		var turn := at.x - (azimuth / TAU + 0.5)
+		sky_mat.set_shader_parameter("pano", tex)
+		sky_mat.set_shader_parameter("rotation_u", turn)
+		var theta := clampf(at.y * PI, 0.25, 1.45)
+		direction = Vector3(sin(theta) * sin(azimuth), cos(theta), -sin(theta) * cos(azimuth))
+	# La lumière vient de côté/arrière pour bien éclairer l'avion et les reliefs visibles.
+	var light_from := Vector3(direction.x, maxf(direction.y, 0.3), absf(direction.z) * 0.6).normalized()
+	sun.look_at_from_position(light_from * 10.0, Vector3.ZERO, Vector3.UP)
+	sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.68, 0.45), 1.0 if sky_name == "sunset" else 0.0) * tint
+	sun.light_energy = 1.1 if sky_name == "dusk" else 1.6
+	env.ambient_light_energy = 0.85
+	env.fog_light_color = fog
+	env.fog_density = 0.0030 if level.world == 8 else 0.0018
+	set_meta("sun_direction", direction)
 
-func show_main_menu() -> void:
-	state = State.MENU
-	sfx.engine.stop()
-	var box := _panel("RIFTWING")
-	box.add_child(UI.label("Entre les montagnes, au ras de l'eau", 22, Color(0.7, 0.9, 1.0)))
-	_button(box, "JOUER", UI.ORANGE, start_level.bind(mini(unlocked, Levels.LIST.size() - 1)))
-	_button(box, "Niveaux", UI.CYAN, show_levels)
-	_button(box, "Options", UI.VIOLET, show_options)
-	if not mobile:
-		_button(box, "Quitter", UI.SLATE, get_tree().quit)
-	box.add_child(UI.label("Record : %d" % best, 26, Color(1.0, 0.82, 0.3)))
-
-func show_levels() -> void:
-	var box := _panel("Niveaux")
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 14)
-	box.add_child(grid)
-	for i in Levels.LIST.size():
-		var level_name: String = Levels.LIST[i].name
-		var open := i <= unlocked
-		var text := "%d  %s" % [i + 1, level_name] if open else "%d  Verrouillé" % (i + 1)
-		var b := _button(grid, text, UI.LEVEL_COLORS[i % UI.LEVEL_COLORS.size()], start_level.bind(i), open, 350.0)
-		b.custom_minimum_size.y = 84
-	_button(box, "Retour", UI.SLATE, show_main_menu)
-
-func show_options() -> void:
-	var box := _panel("Options")
-	_button(box, "Graphismes : %s" % QUALITY_NAMES[quality], UI.ORANGE, func() -> void:
-		quality = (quality + 1) % 3
-		_apply_quality()
-		_load_level(level_index)
-		_save()
-		show_options())
-	_button(box, "Sensibilité tactile : %d %%" % roundi(sensitivity * 100.0), UI.CYAN, func() -> void:
-		sensitivity = 0.75 if sensitivity >= 1.5 else sensitivity + 0.25
-		_apply_controls()
-		_save()
-		show_options())
-	_button(box, "Axe vertical inversé : %s" % ("oui" if invert_y else "non"), UI.VIOLET, func() -> void:
-		invert_y = not invert_y
-		_apply_controls()
-		_save()
-		show_options())
-	_button(box, "Retour", UI.SLATE, show_main_menu)
-
-func pause() -> void:
-	if state != State.PLAY:
-		return
-	state = State.PAUSE
-	sfx.engine.stop()
-	var box := _panel("Pause")
-	_button(box, "Reprendre", UI.GREEN, resume)
-	_button(box, "Recommencer", UI.ORANGE, start_level.bind(level_index))
-	_button(box, "Menu", UI.SLATE, show_main_menu)
-
-func resume() -> void:
-	state = State.PLAY
-	menu.visible = false
-	veil.visible = false
-	hud.visible = true
-	UI.appear(hud)
-	touch.visible = mobile
-	sfx.engine.play()
-
-func _end(won: bool) -> void:
-	state = State.WIN if won else State.OVER
-	sfx.engine.stop()
-	var points := score()
-	best = maxi(best, points)
-	if won:
-		unlocked = maxi(unlocked, mini(level_index + 1, Levels.LIST.size() - 1))
-	_save()
-	var box := _panel("Niveau réussi !" if won else "Crash !")
-	var total := UI.label("0", 64, Color(1.0, 0.82, 0.3))
-	box.add_child(total)
-	# Score qui monte.
-	var count := func(v: float) -> void:
-		if is_instance_valid(total):
-			total.text = str(int(v))
-	total.create_tween().tween_method(count, 0.0, float(points), 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	box.add_child(UI.label("Record : %d" % best, 26))
-	if won and level_index + 1 < Levels.LIST.size():
-		_button(box, "Niveau suivant", UI.GREEN, start_level.bind(level_index + 1))
-	_button(box, "Recommencer", UI.ORANGE, start_level.bind(level_index))
-	_button(box, "Menu", UI.SLATE, show_main_menu)
-
-# --- Jeu -------------------------------------------------------------------
+# --- Partie ----------------------------------------------------------------
 
 func _load_level(i: int) -> void:
 	level_index = i
-	var level: Dictionary = Levels.LIST[i]
-	var elevation: float = level.sun
-	sun.rotation_degrees = Vector3(-maxf(elevation, 8.0) - 8.0, 155.0, 0)
-	sun.light_color = Color(1.0, 0.72, 0.5).lerp(Color(1.0, 0.97, 0.92), clampf(elevation / 30.0, 0.0, 1.0))
-	sky_mat.set_shader_parameter("sky_top", level.sky_top)
-	sky_mat.set_shader_parameter("horizon", level.horizon)
-	env.fog_light_color = level.horizon
+	level = Levels.get_level(i)
+	level["fog"] = Levels.WORLDS[level.world].fog
+	_apply_sky()
 	world.setup(level, quality, 1000 + i * 37)
 	plane.reset()
 	_place_camera(1.0)
@@ -253,13 +190,93 @@ func start_level(i: int) -> void:
 	_load_level(i)
 	shields = 3
 	bonus = 0
-	invulnerable = 1.0
+	combo = 0
+	best_combo = 0
+	energy = 1.0
+	rings_got = 0
+	invulnerable = 1.2
 	shake = 0.0
+	flash = 0.0
 	_apply_controls()
+	menus.close()
 	resume()
+	popup(level.name, UI.CYAN, 44)
+
+func resume() -> void:
+	state = State.PLAY
+	menus.close()
+	hud.visible = true
+	UI.appear(hud)
+	touch.visible = mobile
+	sfx.engine.play()
+
+func pause() -> void:
+	if state != State.PLAY:
+		return
+	state = State.PAUSE
+	sfx.engine.stop()
+	menus.show_pause()
+
+func open_menu() -> void:
+	state = State.MENU
+	sfx.engine.stop()
+	for c in popups.get_children():
+		c.queue_free()
 
 func score() -> int:
 	return int(-plane.position.z) + bonus
+
+func popup(text: String, color: Color, font_size := 40) -> void:
+	var l := UI.label(text, font_size, color)
+	l.size = Vector2(700, font_size + 20)
+	var screen := popups.get_viewport_rect().size
+	l.position = Vector2(screen.x * 0.5 - 350.0, screen.y * 0.22 + (popups.get_child_count() % 3) * 56.0)
+	l.pivot_offset = l.size * 0.5
+	popups.add_child(l)
+	var tween := l.create_tween()
+	tween.tween_property(l, "scale", Vector2.ONE, 0.25).from(Vector2(0.3, 0.3)).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_interval(0.5)
+	tween.tween_property(l, "position:y", l.position.y - 70.0, 0.4)
+	tween.parallel().tween_property(l, "modulate:a", 0.0, 0.4)
+	tween.tween_callback(l.queue_free)
+
+func _multiplier() -> int:
+	return 1 + mini(combo / 2, 7)
+
+func _reward(points: int, charge: float, label: String, color: Color) -> void:
+	combo += 1
+	combo_time = 5.0
+	best_combo = maxi(best_combo, combo)
+	var gained := points * _multiplier()
+	bonus += gained
+	energy = minf(energy + charge, 1.0)
+	flash = 0.6
+	popup("%s +%d%s" % [label, gained, "  x%d" % _multiplier() if _multiplier() > 1 else ""], color)
+
+func _end(won: bool) -> void:
+	state = State.WIN if won else State.OVER
+	sfx.engine.stop()
+	var points := score()
+	var record := points > best
+	best = maxi(best, points)
+	earned_stars = 0
+	earned_coins = rings_got * 5 + int(points / 250.0)
+	if won and level_index < Levels.COUNT:
+		earned_stars = 1
+		if shields == 3:
+			earned_stars += 1
+		if world.rings_total == 0 or rings_got >= int(ceil(world.rings_total * 0.6)):
+			earned_stars += 1
+		var key := str(level_index)
+		var before: int = stars.get(key, 0)
+		earned_coins += maxi(earned_stars - before, 0) * 20
+		stars[key] = maxi(before, earned_stars)
+		unlocked = maxi(unlocked, mini(level_index + 1, Levels.COUNT - 1))
+	coins += earned_coins
+	_save()
+	var length: float = level.length
+	var ratio := clampf(-plane.position.z / length, 0.0, 1.0) if length > 0.0 else -1.0
+	menus.show_end(won, points, record, ratio)
 
 func _apply_controls() -> void:
 	touch.sensitivity = sensitivity
@@ -267,17 +284,28 @@ func _apply_controls() -> void:
 
 func _apply_quality() -> void:
 	var vp := get_viewport()
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][quality]
-	vp.scaling_3d_scale = [0.7, 0.9, 1.0][quality]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X][quality]
+	vp.scaling_3d_scale = [0.7, 0.9, 1.0, 1.0][quality]
+	vp.use_debanding = quality >= 2
 	sun.shadow_enabled = quality > 0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if quality == 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if quality >= 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	RenderingServer.directional_shadow_atlas_set_size(4096 if quality == 3 else 2048, true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH if quality == 3 else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	env.glow_enabled = quality > 0
-	env.glow_intensity = 0.8
-	env.glow_bloom = 0.04
-	env.sky.radiance_size = Sky.RADIANCE_SIZE_256 if quality == 2 else Sky.RADIANCE_SIZE_128
-	mirror.render_target_update_mode = SubViewport.UPDATE_ALWAYS if quality == 2 else SubViewport.UPDATE_DISABLED
+	env.glow_intensity = 1.0 if quality == 3 else 0.8
+	env.glow_bloom = 0.08 if quality == 3 else 0.03
+	env.sky.radiance_size = Sky.RADIANCE_SIZE_256 if quality >= 2 else Sky.RADIANCE_SIZE_128
+	mirror.msaa_3d = Viewport.MSAA_2X if quality == 3 else Viewport.MSAA_DISABLED
+	mirror.render_target_update_mode = SubViewport.UPDATE_ALWAYS if quality >= 2 else SubViewport.UPDATE_DISABLED
 	post.visible = quality > 0
-	post_mat.set_shader_parameter("strength", 1.0 if quality == 2 else 0.5)
+	post_mat.set_shader_parameter("strength", 1.0 if quality >= 2 else 0.5)
+	plane.set_effects(quality)
+
+func set_quality(q: int) -> void:
+	quality = q
+	_apply_quality()
+	_load_level(level_index)
+	_save()
 
 func _keyboard_steer() -> Vector2:
 	# Codes physiques : ZQSD sur clavier AZERTY, WASD sur QWERTY, plus les flèches.
@@ -305,51 +333,85 @@ func _place_camera(weight: float) -> void:
 	camera.position.z = target.z
 	camera.look_at(Vector3(p.x * 0.9, p.y * 0.9 + 1.0, p.z - 14.0))
 
-func _update_mirror() -> void:
-	if quality < 2:
-		return
-	var size := Vector2i(get_viewport().get_visible_rect().size * 0.6)
-	if mirror.size != size:
-		mirror.size = size
-	var t := camera.global_transform
-	var forward := -t.basis.z
-	var pos := Vector3(t.origin.x, -t.origin.y, t.origin.z)
-	mirror_cam.look_at_from_position(pos, pos + Vector3(forward.x, -forward.y, forward.z), Vector3.UP)
-	mirror_cam.fov = camera.fov
-	mirror_cam.h_offset = camera.h_offset
-	mirror_cam.v_offset = -camera.v_offset
-	mirror_cam.make_current()
-	world.water_mat.set_shader_parameter("mirror_tex", mirror.get_texture())
+func _update_render() -> void:
+	if quality >= 2:
+		var size := Vector2i(get_viewport().get_visible_rect().size * (0.85 if quality == 3 else 0.6))
+		if mirror.size != size:
+			mirror.size = size
+		var t := camera.global_transform
+		var forward := -t.basis.z
+		var pos := Vector3(t.origin.x, -t.origin.y, t.origin.z)
+		mirror_cam.look_at_from_position(pos, pos + Vector3(forward.x, -forward.y, forward.z), Vector3.UP)
+		mirror_cam.fov = camera.fov
+		mirror_cam.h_offset = camera.h_offset
+		mirror_cam.v_offset = -camera.v_offset
+		mirror_cam.make_current()
+		world.water_mat.set_shader_parameter("mirror_tex", mirror.get_texture())
+	var rays := 0.0
+	if quality == 3:
+		var direction: Vector3 = get_meta("sun_direction", Vector3.FORWARD)
+		var point := camera.global_position + direction * 500.0
+		if not camera.is_position_behind(point):
+			var screen := get_viewport().get_visible_rect().size
+			post_mat.set_shader_parameter("sun_uv", camera.unproject_position(point) / screen)
+			rays = 1.0
+	post_mat.set_shader_parameter("rays", rays)
+	post_mat.set_shader_parameter("flash", flash)
+
+# Derrière les menus : l'avion vole tout seul et la caméra tourne autour.
+func _attract(delta: float) -> void:
+	menu_time += delta
+	var target := Vector3(sin(menu_time * 0.45) * 14.0, 17.0 + sin(menu_time * 0.7) * 3.0, 0)
+	var steer := Vector2(clampf((target.x - plane.position.x) * 0.1, -0.6, 0.6), clampf((target.y - plane.position.y) * 0.1, -0.5, 0.5))
+	plane.visible = true
+	plane.fly(delta, steer, 30.0, false)
+	plane.position.y = maxf(plane.position.y, 30.0)
+	world.update_world(plane.position.z, delta)
+	var angle := sin(menu_time * 0.18) * 1.3
+	camera.position = plane.position + Vector3(sin(angle) * 12.0, 3.5, cos(angle) * 12.0)
+	camera.look_at(plane.position + Vector3(0, 0, -3.0))
+	camera.h_offset = 0.0
+	camera.v_offset = 0.0
+	if plane.position.z < -700.0:
+		_load_level(level_index)
 
 func _process(delta: float) -> void:
-	_update_mirror()
 	delta = minf(delta, 0.05)
+	flash = maxf(flash - delta * 2.0, 0.0)
+	_update_render()
 	if state == State.PLAY:
 		_play(delta)
 	elif state == State.MENU:
-		world.update_world(plane.position.z, delta)
+		_attract(delta)
 
 func _play(delta: float) -> void:
-	var level: Dictionary = Levels.LIST[level_index]
-	var boost: bool = touch.boost or Input.is_physical_key_pressed(KEY_SPACE) or Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
+	var wants_boost: bool = touch.boost or Input.is_physical_key_pressed(KEY_SPACE) or Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
+	var boost := wants_boost and energy > 0.02
+	energy = clampf(energy + delta * (-0.3 if boost else 0.06), 0.0, 1.0)
 	var speed: float = level.speed
-	if float(level.length) <= 0.0:
-		speed += minf(score() / 250.0, 35.0)
+	var length: float = level.length
+	if length <= 0.0:
+		speed += minf(score() / 220.0, 40.0)
 	if boost:
-		speed *= 1.45
-		bonus += int(delta * 60.0)
+		speed *= 1.55
+		bonus += int(delta * 60.0 * _multiplier())
+	if combo > 0:
+		combo_time -= delta
+		if combo_time <= 0.0:
+			combo = 0
 	var steer := touch.steer if touch.steer != Vector2.ZERO else _keyboard_steer()
 	invulnerable = maxf(invulnerable - delta, 0.0)
 	# Sous-pas pour ne pas traverser les obstacles à grande vitesse.
-	var steps := int(ceil(speed * delta / 0.6))
-	for i in maxi(steps, 1):
-		var dt := delta / maxi(steps, 1)
+	var steps := maxi(int(ceil(speed * delta / 0.6)), 1)
+	for i in steps:
 		var prev := plane.position
-		plane.fly(dt, steer, speed, boost)
+		plane.fly(delta / steps, steer, speed, boost)
 		var got := world.collect_rings(prev, plane.position)
-		if got > 0:
-			bonus += 100 * got
+		for n in got:
+			rings_got += 1
+			sfx.ring.pitch_scale = 1.0 + mini(combo, 12) * 0.05
 			sfx.ring.play()
+			_reward(100, 0.3, "ANNEAU", Color(1.0, 0.82, 0.3))
 		if invulnerable <= 0.0 and not god_mode:
 			for hp in plane.hit_points():
 				if world.collides(hp[0], hp[1]):
@@ -357,28 +419,33 @@ func _play(delta: float) -> void:
 					break
 		if state != State.PLAY:
 			return
+	if invulnerable <= 0.0:
+		for n in world.near_misses(plane.position):
+			_reward(60, 0.2, "RASANT !", Color(0.4, 0.95, 1.0))
 	bonus += 25 * world.update_world(plane.position.z, delta)
 	plane.visible = invulnerable <= 0.0 or int(invulnerable * 12.0) % 2 == 0
 	_place_camera(1.0 - exp(-8.0 * delta))
 	shake = maxf(shake - delta * 2.0, 0.0)
-	camera.h_offset = randf_range(-shake, shake)
-	camera.v_offset = randf_range(-shake, shake)
-	camera.fov = lerpf(camera.fov, 84.0 if boost else 70.0, 1.0 - exp(-5.0 * delta))
+	var tremble := shake + (0.05 if boost else 0.0)
+	camera.h_offset = randf_range(-tremble, tremble)
+	camera.v_offset = randf_range(-tremble, tremble)
+	camera.fov = lerpf(camera.fov, 90.0 if boost else 70.0, 1.0 - exp(-5.0 * delta))
 	post_mat.set_shader_parameter("rush", 1.0 if boost else 0.0)
 	sfx.engine.pitch_scale = 1.5 if boost else 1.0
-	var length: float = level.length
 	var distance := -plane.position.z
 	var ratio := clampf(distance / length, 0.0, 1.0) if length > 0.0 else -1.0
 	var text := "%d %%" % int(ratio * 100.0) if length > 0.0 else "%d m" % int(distance)
-	hud.refresh(level.name, ratio, text, shields, score())
+	hud.refresh(level.name, ratio, text, shields, score(), energy, combo, _multiplier())
 	if length > 0.0 and distance >= length:
 		_end(true)
 
 func _damage() -> void:
 	shields -= 1
+	combo = 0
 	invulnerable = 1.6
 	shake = 0.8
 	sfx.hit.play()
+	popup("CHOC !", Color(1.0, 0.3, 0.25), 52)
 	if mobile:
 		Input.vibrate_handheld(180)
 	# Recentrer pour ne pas rester coincé dans le décor.
@@ -401,10 +468,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if state == State.PLAY:
 			pause()
-		elif state == State.MENU:
+		elif menus.screen == "main":
 			get_tree().quit()
 		else:
-			show_main_menu()
+			menus.show_main()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready():
 		pause()
 
@@ -414,17 +481,20 @@ func _load() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE) != OK:
 		return
-	quality = clampi(cfg.get_value("s", "gfx", quality), 0, 2)
+	quality = clampi(cfg.get_value("s", "gfx2", quality), 0, 3)
 	unlocked = cfg.get_value("s", "unlocked", 0)
 	best = cfg.get_value("s", "best", 0)
+	coins = cfg.get_value("s", "coins", 0)
+	stars = cfg.get_value("s", "stars", {})
+	skin = cfg.get_value("s", "skin", 0)
+	owned = cfg.get_value("s", "owned", [0])
 	sensitivity = cfg.get_value("s", "sensitivity", 1.0)
 	invert_y = cfg.get_value("s", "invert_y", false)
 
 func _save() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("s", "gfx", quality)
-	cfg.set_value("s", "unlocked", unlocked)
-	cfg.set_value("s", "best", best)
-	cfg.set_value("s", "sensitivity", sensitivity)
-	cfg.set_value("s", "invert_y", invert_y)
+	var data := {"gfx2": quality, "unlocked": unlocked, "best": best, "coins": coins, "stars": stars,
+		"skin": skin, "owned": owned, "sensitivity": sensitivity, "invert_y": invert_y}
+	for key in data:
+		cfg.set_value("s", key, data[key])
 	cfg.save(SAVE)

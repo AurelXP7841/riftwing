@@ -1,6 +1,6 @@
 # RiftWing
 
-Jeu d'avion en 3D (Godot 4.5) : une vallée d'eau entre deux chaînes de montagnes, des ponts, des arbres, des arches, des éoliennes et des montgolfières à esquiver. 6 niveaux (le dernier est infini), 3 qualités graphiques.
+Jeu d'avion en 3D (Godot 4.5) : une vallée d'eau entre deux chaînes de montagnes, des ponts, des arbres, des arches, des éoliennes et des montgolfières à esquiver. 100 niveaux plus un mode infini, 4 qualités graphiques (jusqu'à Extrême), hangar de peintures. Textures et ciels : [Poly Haven](https://polyhaven.com) (CC0).
 
 ## Télécharger
 Onglet **Releases** → `Build N` : `.exe` (Windows) ou `.apk` (Android). Windows peut afficher un avertissement SmartScreen (exe non signé) ; Android demande d'autoriser l'installation d'applications inconnues.

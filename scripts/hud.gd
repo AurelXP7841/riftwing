@@ -8,6 +8,9 @@ var _bar := ProgressBar.new()
 var _distance := UI.label("", 22, Color(0.65, 0.92, 1.0))
 var _score := UI.label("", 30, Color(1.0, 0.82, 0.3))
 var _pips: Array = []
+var _energy := ProgressBar.new()
+var _combo := UI.label("", 34, Color(0.4, 0.95, 1.0))
+var _last_combo := 0
 var _shields := 3
 
 func _ready() -> void:
@@ -33,8 +36,21 @@ func _ready() -> void:
 		row.add_child(pip)
 		_pips.append(pip)
 	column.add_child(_score)
+	_energy.custom_minimum_size = Vector2(300, 18)
+	_energy.show_percentage = false
+	_energy.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.14), 9, Color(0, 0, 0, 0), 0.0))
+	_energy.add_theme_stylebox_override("fill", UI.box(UI.CYAN, 9, Color.WHITE, 0.0))
+	column.add_child(_energy)
+	column.add_child(_combo)
 
-func refresh(level_name: String, ratio: float, distance: String, shields: int, score: int) -> void:
+func refresh(level_name: String, ratio: float, distance: String, shields: int, score: int, energy: float, combo: int, multiplier: int) -> void:
+	_energy.value = energy * 100.0
+	_combo.visible = combo > 1
+	_combo.text = "COMBO %d  x%d" % [combo, multiplier]
+	if combo > _last_combo and combo > 1:
+		_combo.pivot_offset = _combo.size * 0.5
+		_combo.create_tween().tween_property(_combo, "scale", Vector2.ONE, 0.3).from(Vector2(1.5, 1.5)).set_trans(Tween.TRANS_BACK)
+	_last_combo = combo
 	_name.text = level_name
 	_bar.visible = ratio >= 0.0
 	_bar.value = ratio * 100.0
