@@ -17,6 +17,10 @@ func _run() -> void:
 	var main = scene.instantiate()
 	root.add_child(main)
 	await process_frame
+	if main.get("world") == null:
+		printerr("main.gd ne se charge pas")
+		quit(1)
+		return
 	var lib = main.world.obstacles_lib
 	var rng := RandomNumberGenerator.new()
 	for type in ["bridge", "cables", "trees", "rocks", "arch", "turbine", "balloons"]:

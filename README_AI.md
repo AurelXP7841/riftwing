@@ -23,6 +23,7 @@ L'avion avance vers **-Z**. x : -35..35 (montagnes à partir de ~37), y : 1.6..3
 - Qualité : modifier `Q` (world.gd) et `_apply_quality()` (main.gd).
 
 ## Pièges GDScript
+Ne pas nommer une constante comme un type natif (`Plane` est réservé : d'où `Jet`).
 Pas de `:=` sur une valeur Variant (accès Dictionary/Array, `min`, `clamp`, `abs`) : typer explicitement ou utiliser `minf`, `clampf`, `absf`. Pas de `class_name` : les scripts sont liés par `preload`.
 
 ## CI (`.github/workflows/build.yml`)

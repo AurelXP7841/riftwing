@@ -3,7 +3,7 @@ extends Node3D
 
 const Levels = preload("res://scripts/levels.gd")
 const World = preload("res://scripts/world.gd")
-const Plane = preload("res://scripts/plane.gd")
+const Jet = preload("res://scripts/plane.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const Touch = preload("res://scripts/touch.gd")
 const SAVE := "user://riftwing.cfg"
@@ -13,7 +13,7 @@ enum State { MENU, PLAY, PAUSE, OVER, WIN }
 
 var state := State.MENU
 var world := World.new()
-var plane := Plane.new()
+var plane := Jet.new()
 var sfx := Sfx.new()
 var touch := Touch.new()
 var camera := Camera3D.new()
@@ -349,8 +349,8 @@ func _damage() -> void:
 		_end(false)
 
 func _unhandled_input(event: InputEvent) -> void:
-	var key := event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
-	var button := event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
+	var key: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
+	var button: bool = event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
 	if key or button:
 		if state == State.PLAY:
 			pause()

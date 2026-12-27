@@ -86,7 +86,7 @@ func _cables(o: Dictionary, z: float, rng: RandomNumberGenerator) -> void:
 		var x: float = cx + p * side
 		_box(o, Vector3(x, 16, z), Vector3(2.0, 34, 2.0), red)
 		for k in range(1, 7):
-			var xx := x + side * k * 3.2
+			var xx: float = x + side * k * 3.2
 			var top := 31.0 - k * 3.6
 			if top > h + 1.0:
 				_box(o, Vector3(xx, (top + h) * 0.5, z), Vector3(0.35, top - h, 0.35), red)
