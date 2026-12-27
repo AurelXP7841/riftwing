@@ -227,7 +227,7 @@ func _end(won: bool) -> void:
 	var count := func(v: float) -> void:
 		if is_instance_valid(total):
 			total.text = str(int(v))
-	create_tween().tween_method(count, 0.0, float(points), 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	total.create_tween().tween_method(count, 0.0, float(points), 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	box.add_child(UI.label("Record : %d" % best, 26))
 	if won and level_index + 1 < Levels.LIST.size():
 		_button(box, "Niveau suivant", UI.GREEN, start_level.bind(level_index + 1))
