@@ -37,6 +37,8 @@ var mobile := false
 var quality := 3
 var unlocked := 0
 var best := 0
+var best_stage := 1
+var best_distance := 0
 var coins := 0
 var stars := {}
 var skin := 0
@@ -47,6 +49,10 @@ var invert_y := false
 # Partie en cours
 var level_index := 0
 var level := {}
+var stage := 1
+var fever := false
+var record_announced := false
+var cur_speed := 0.0
 var shields := 3
 var bonus := 0
 var combo := 0
@@ -180,6 +186,7 @@ func _apply_sky() -> void:
 func _load_level(i: int) -> void:
 	level_index = i
 	level = Levels.get_level(i)
+	stage = 1
 	level["fog"] = Levels.WORLDS[level.world].fog
 	_apply_sky()
 	world.setup(level, quality, 1000 + i * 37)
@@ -193,6 +200,8 @@ func start_level(i: int) -> void:
 	combo = 0
 	best_combo = 0
 	energy = 1.0
+	fever = false
+	record_announced = false
 	rings_got = 0
 	invulnerable = 1.2
 	shake = 0.0
@@ -247,7 +256,11 @@ func _reward(points: int, charge: float, label: String, color: Color) -> void:
 	combo += 1
 	combo_time = 5.0
 	best_combo = maxi(best_combo, combo)
-	var gained := points * _multiplier()
+	if _multiplier() >= 5 and not fever:
+		fever = true
+		sfx.ring.play()
+		popup("FIÈVRE !  POINTS DOUBLÉS", UI.PINK, 56)
+	var gained := points * _multiplier() * (2 if fever else 1)
 	bonus += gained
 	energy = minf(energy + charge, 1.0)
 	flash = 0.6
@@ -273,6 +286,9 @@ func _end(won: bool) -> void:
 		stars[key] = maxi(before, earned_stars)
 		unlocked = maxi(unlocked, mini(level_index + 1, Levels.COUNT - 1))
 	coins += earned_coins
+	if is_endless():
+		best_stage = maxi(best_stage, stage)
+		best_distance = maxi(best_distance, int(-plane.position.z))
 	_save()
 	var length: float = level.length
 	var ratio := clampf(-plane.position.z / length, 0.0, 1.0) if length > 0.0 else -1.0
@@ -384,14 +400,44 @@ func _process(delta: float) -> void:
 	elif state == State.MENU:
 		_attract(delta)
 
+func is_endless() -> bool:
+	return level_index >= Levels.INFINITE
+
+# Passage au niveau suivant en plein vol, sans recharger le monde.
+func _next_stage() -> void:
+	stage += 1
+	var previous: int = level.world
+	level.merge(Levels.endless(stage), true)
+	level["fog"] = Levels.WORLDS[level.world].fog
+	if level.world != previous:
+		_apply_sky()
+		world.water_mat.set_shader_parameter("sky_color", level.fog)
+		popup(Levels.WORLDS[level.world].name, UI.CYAN, 46)
+	flash = 1.0
+	sfx.ring.pitch_scale = 1.5
+	sfx.ring.play()
+	bonus += 250 * stage
+	energy = 1.0
+	popup("NIVEAU %d  —  PLUS VITE !" % stage, UI.ORANGE, 56)
+	if stage % 3 == 0 and shields < 3:
+		shields += 1
+		popup("BOUCLIER RÉCUPÉRÉ", UI.GREEN, 36)
+
 func _play(delta: float) -> void:
 	var wants_boost: bool = touch.boost or Input.is_physical_key_pressed(KEY_SPACE) or Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
 	var boost := wants_boost and energy > 0.02
 	energy = clampf(energy + delta * (-0.3 if boost else 0.06), 0.0, 1.0)
 	var speed: float = level.speed
 	var length: float = level.length
-	if length <= 0.0:
-		speed += minf(score() / 220.0, 40.0)
+	if is_endless():
+		# Accélération continue d'un niveau au suivant.
+		var within := clampf(-plane.position.z / Levels.STAGE_LENGTH - (stage - 1), 0.0, 1.0)
+		speed = lerpf(speed, Levels.endless_speed(stage + 1), within)
+	else:
+		# Dans un niveau : jusqu'à +25 % à l'arrivée.
+		speed *= 1.0 + 0.25 * clampf(-plane.position.z / length, 0.0, 1.0)
+	world.cur_speed = speed
+	cur_speed = speed
 	if boost:
 		speed *= 1.55
 		bonus += int(delta * 60.0 * _multiplier())
@@ -399,6 +445,7 @@ func _play(delta: float) -> void:
 		combo_time -= delta
 		if combo_time <= 0.0:
 			combo = 0
+			fever = false
 	var steer := touch.steer if touch.steer != Vector2.ZERO else _keyboard_steer()
 	invulnerable = maxf(invulnerable - delta, 0.0)
 	# Sous-pas pour ne pas traverser les obstacles à grande vitesse.
@@ -433,15 +480,30 @@ func _play(delta: float) -> void:
 	post_mat.set_shader_parameter("rush", 1.0 if boost else 0.0)
 	sfx.engine.pitch_scale = 1.5 if boost else 1.0
 	var distance := -plane.position.z
-	var ratio := clampf(distance / length, 0.0, 1.0) if length > 0.0 else -1.0
-	var text := "%d %%" % int(ratio * 100.0) if length > 0.0 else "%d m" % int(distance)
-	hud.refresh(level.name, ratio, text, shields, score(), energy, combo, _multiplier())
+	var ratio := 0.0
+	var text := ""
+	if is_endless():
+		if distance >= stage * Levels.STAGE_LENGTH:
+			_next_stage()
+		ratio = clampf(distance / Levels.STAGE_LENGTH - (stage - 1), 0.0, 1.0)
+		text = "%d m   %d km/h" % [int(distance), int(cur_speed * (1.55 if boost else 1.0) * 3.6)]
+		if not record_announced and best_distance > 0 and distance > best_distance:
+			record_announced = true
+			popup("NOUVEAU RECORD !", Color(1.0, 0.82, 0.3), 56)
+			sfx.ring.play()
+	else:
+		ratio = clampf(distance / length, 0.0, 1.0)
+		text = "%d %%   %d km/h" % [int(ratio * 100.0), int(cur_speed * (1.55 if boost else 1.0) * 3.6)]
+	touch.energy = energy
+	touch.fever = fever
+	hud.refresh(level.name, ratio, text, shields, score(), energy, combo, _multiplier(), fever)
 	if length > 0.0 and distance >= length:
 		_end(true)
 
 func _damage() -> void:
 	shields -= 1
 	combo = 0
+	fever = false
 	invulnerable = 1.6
 	shake = 0.8
 	sfx.hit.play()
@@ -484,6 +546,8 @@ func _load() -> void:
 	quality = clampi(cfg.get_value("s", "gfx2", quality), 0, 3)
 	unlocked = cfg.get_value("s", "unlocked", 0)
 	best = cfg.get_value("s", "best", 0)
+	best_stage = cfg.get_value("s", "best_stage", 1)
+	best_distance = cfg.get_value("s", "best_distance", 0)
 	coins = cfg.get_value("s", "coins", 0)
 	stars = cfg.get_value("s", "stars", {})
 	skin = cfg.get_value("s", "skin", 0)
@@ -493,7 +557,7 @@ func _load() -> void:
 
 func _save() -> void:
 	var cfg := ConfigFile.new()
-	var data := {"gfx2": quality, "unlocked": unlocked, "best": best, "coins": coins, "stars": stars,
+	var data := {"gfx2": quality, "unlocked": unlocked, "best": best, "best_stage": best_stage, "best_distance": best_distance, "coins": coins, "stars": stars,
 		"skin": skin, "owned": owned, "sensitivity": sensitivity, "invert_y": invert_y}
 	for key in data:
 		cfg.set_value("s", key, data[key])

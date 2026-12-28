@@ -21,8 +21,7 @@ const WORLDS := [
 
 static func get_level(i: int) -> Dictionary:
 	if i >= INFINITE:
-		return {"name": "Mode infini", "length": 0.0, "speed": 52.0, "gap": 84.0, "world": 4,
-			"types": ["trees", "bridge", "cables", "rocks", "arch", "turbine", "balloons"]}
+		return endless(1)
 	var w := i / 10
 	var n := i % 10
 	var world: Dictionary = WORLDS[w]
@@ -39,6 +38,24 @@ static func get_level(i: int) -> Dictionary:
 		"world": w,
 		"types": types,
 		"length": 900.0 + w * 180.0 + n * 60.0 + (500.0 if boss else 0.0),
-		"speed": 36.0 + w * 2.8 + n * 0.8 + (4.0 if boss else 0.0),
+		"speed": 36.0 + i * 0.42,
 		"gap": 104.0 - w * 2.0 - n * 0.9 - (6.0 if boss else 0.0),
 	}
+
+const STAGE_LENGTH := 700.0
+
+# Mode infini : niveau 1, 2, 3... sans limite. Un nouveau monde tous les 5 niveaux.
+static func endless(stage: int) -> Dictionary:
+	var w := ((stage - 1) / 5) % WORLDS.size()
+	var types := ["trees", "bridge"]
+	var pool := ["rocks", "cables", "arch", "turbine", "balloons"]
+	for k in mini(stage - 1, pool.size()):
+		types.append(pool[k])
+	var speed := endless_speed(stage)
+	return {"name": "∞ Niveau %d" % stage, "length": 0.0, "speed": speed, "world": w, "types": types,
+		"gap": maxf(104.0 - stage * 2.0, 78.0)}
+
+# Monte vite au début, puis doucement ; plafonnée pour rester jouable.
+static func endless_speed(stage: int) -> float:
+	var s := stage - 1
+	return minf(44.0 + mini(s, 12) * 3.0 + maxi(s - 12, 0) * 1.0, 115.0)

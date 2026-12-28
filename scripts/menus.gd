@@ -130,7 +130,7 @@ func show_main() -> void:
 	_add(first, "100 Niveaux", UI.CYAN, func() -> void:
 		page = mini(game.unlocked, Levels.COUNT - 1) / 10
 		show_levels(), true, 274.0)
-	_add(first, "Mode infini", UI.PINK, game.start_level.bind(Levels.INFINITE), true, 274.0)
+	_pulse(_add(first, "∞ Infini (niv. %d)" % game.best_stage, UI.PINK, game.start_level.bind(Levels.INFINITE), true, 274.0))
 	var second := _row(column)
 	_add(second, "Hangar", UI.GREEN, show_hangar, true, 274.0)
 	_add(second, "Options", UI.VIOLET, show_options, true, 274.0)
@@ -225,6 +225,11 @@ func show_end(won: bool, points: int, record: bool, ratio: float) -> void:
 			t.tween_interval(0.25 + i * 0.25)
 			t.tween_property(star, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 		_confetti()
+	elif game.is_endless():
+		column.add_child(UI.label("Niveau %d atteint   (record : %d)" % [game.stage, game.best_stage], 32, Color(1.0, 0.6, 0.8)))
+		var missing: int = game.best_distance - int(-game.plane.position.z)
+		if missing > 0:
+			column.add_child(UI.label("Plus que %d m pour battre ton record !" % missing, 28, Color(1.0, 0.6, 0.4)))
 	elif ratio >= 0.0:
 		column.add_child(UI.label("Tu étais à %d %% de l'arrivée !" % int(ratio * 100.0), 30, Color(1.0, 0.6, 0.4)))
 	var total := UI.label("0", 58, Color(1.0, 0.82, 0.3))

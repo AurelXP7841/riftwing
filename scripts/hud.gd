@@ -43,10 +43,11 @@ func _ready() -> void:
 	column.add_child(_energy)
 	column.add_child(_combo)
 
-func refresh(level_name: String, ratio: float, distance: String, shields: int, score: int, energy: float, combo: int, multiplier: int) -> void:
+func refresh(level_name: String, ratio: float, distance: String, shields: int, score: int, energy: float, combo: int, multiplier: int, fever: bool) -> void:
+	_combo.add_theme_color_override("font_color", Color(1.0, 0.35, 0.65) if fever else Color(0.4, 0.95, 1.0))
 	_energy.value = energy * 100.0
 	_combo.visible = combo > 1
-	_combo.text = "COMBO %d  x%d" % [combo, multiplier]
+	_combo.text = ("FIÈVRE  " if fever else "COMBO ") + "%d  x%d" % [combo, multiplier]
 	if combo > _last_combo and combo > 1:
 		_combo.pivot_offset = _combo.size * 0.5
 		_combo.create_tween().tween_property(_combo, "scale", Vector2.ONE, 0.3).from(Vector2(1.5, 1.5)).set_trans(Tween.TRANS_BACK)

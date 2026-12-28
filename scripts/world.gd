@@ -30,6 +30,7 @@ var water: MeshInstance3D
 var clouds: Array = []
 var next_spawn := 0.0
 var rings_total := 0
+var cur_speed := 0.0
 var job := {}
 var time := 0.0
 
@@ -43,6 +44,7 @@ func setup(level_data: Dictionary, q: int, seed_value: int) -> void:
 	rings.clear()
 	clouds.clear()
 	rings_total = 0
+	cur_speed = 0.0
 	job = {}
 	rng.seed = seed_value
 	noise.seed = seed_value
@@ -243,7 +245,8 @@ func update_world(pz: float, delta: float, instant := false) -> int:
 	var end_z := -float(level.length) if float(level.length) > 0.0 else -INF
 	while next_spawn > horizon and next_spawn > end_z + 60.0:
 		_spawn(next_spawn)
-		next_spawn -= float(level.gap) * rng.randf_range(0.9, 1.25)
+		# Au moins une seconde de réaction, même à très grande vitesse.
+		next_spawn -= maxf(float(level.gap), cur_speed * 1.05) * rng.randf_range(0.95, 1.25)
 	var passed := 0
 	for o in obstacles.duplicate():
 		obstacles_lib.animate(o, time)

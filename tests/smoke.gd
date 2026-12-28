@@ -32,6 +32,18 @@ func _run() -> void:
 	for i in 101:
 		var data: Dictionary = main.Levels.get_level(i)
 		check(data.types.size() > 0 and data.gap >= data.speed * 0.9, "niveau injouable: %d %s" % [i, data])
+	for i in 99:
+		check(main.Levels.get_level(i + 1).speed > main.Levels.get_level(i).speed, "niveau %d pas plus rapide" % (i + 2))
+	for n in range(1, 200):
+		check(main.Levels.endless_speed(n + 1) >= main.Levels.endless_speed(n), "infini ralentit au niveau %d" % n)
+	main.god_mode = true
+	main.start_level(100)
+	for f in 700:
+		main._play(0.05)
+	check(main.stage >= 3, "le mode infini ne monte pas de niveau: %d" % main.stage)
+	check(main.cur_speed > main.Levels.endless_speed(1), "le mode infini n'accélère pas")
+	main._end(false)
+	check(main.best_stage >= 3, "record de niveau non enregistré")
 	for i in [0, 9, 19, 34, 45, 56, 67, 78, 89, 99, 100]:
 		main.quality = i % 4
 		main._apply_quality()

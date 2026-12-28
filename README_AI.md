@@ -22,6 +22,7 @@ L'avion avance vers **-Z**. x : -35..35 (montagnes à partir de ~37), y : 1.6..3
 `scripts/ui.gd` : palette, `button()` animé, `title()`, `appear()`. Toute nouvelle interface passe par lui. `scripts/hud.gd` : affichage en jeu.
 
 ## Boucle addictive
+Mode infini : `Levels.endless(stage)`, +1 niveau tous les 700 m (`_next_stage`), monde changé tous les 5, bouclier rendu tous les 3, vitesse continue plafonnée à 115. Niveaux : vitesse strictement croissante, +25 % pendant le niveau. Fièvre (x5) : points doublés. L'espacement des obstacles garde ~1 s de réaction.
 Anneaux et frôlements (`near_misses`) montent le combo (multiplicateur jusqu'à x8) et rechargent le boost. Étoiles : finir, sans choc, 60 % des anneaux. Pièces → peintures (`Jet.SKINS`). 4 qualités, Extrême par défaut (clé `gfx2`).
 
 ## Rendu
